@@ -295,21 +295,6 @@ def device_card_enabled(device):
     return bool(device.role) and device.role.slug in (plugin_config().get("device_panel_roles") or ())
 
 
-class DeviceCardDataView(PermissionRequiredMixin, View):
-    """htmx: the body of the device card, from /rules/match."""
-    permission_required = USE_PERM
-
-    def get(self, request, pk):
-        device = get_object_or_404(Device.objects.restrict(request.user, "view"), pk=pk)
-        ok, data, error = client.match(plugin_config(), device.pk)
-        context = {"device": device, "error": None if ok else error,
-                   "unsupported": bool((data or {}).get("unsupported")) if not ok else False,
-                   "not_found": bool((data or {}).get("not_found")) if not ok else False,
-                   "last_updated": device.cf.get(plugin_config().get("last_updated_cf")),
-                   "r": match_context(data) if ok else None}
-        return render(request, "netbox_snmp_modulator/device_card_data.html", context)
-
-
 def _module_diff(previous, final):
     """Merge a before/after module list into one sorted list tagged with
     each module's status, so the template can render a single list with

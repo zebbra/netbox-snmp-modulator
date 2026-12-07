@@ -1,12 +1,12 @@
 from django.conf import settings
 from netbox.plugins import PluginTemplateExtension
 
-from .views import RUN_PERM, USE_PERM, device_card_enabled
+from .views import RUN_PERM, USE_PERM, _pin_tag, device_card_enabled, plugin_config
 
 
 class DeviceModulatorCard(PluginTemplateExtension):
-    """The SNMP Modulator card on the device page. Renders only a placeholder;
-    the body comes from /rules/match via htmx, so the page never waits on it."""
+    """The SNMP Modulator card on the device page: what NetBox already knows
+    (custom fields, pin tag), plus Preview / Apply. No call to the modulator."""
     models = ["dcim.device"]
 
     def right_page(self):
@@ -14,9 +14,14 @@ class DeviceModulatorCard(PluginTemplateExtension):
         device = self.context["object"]
         if not user.has_perm(USE_PERM) or not device_card_enabled(device):
             return ""
+        cfg, tag = plugin_config(), _pin_tag()
         return self.render("netbox_snmp_modulator/device_card.html", extra_context={
             "mod_device": device, "mod_can_run": user.has_perm(RUN_PERM),
             "mod_has_ip": bool(device.primary_ip4_id),
+            "mod_last_updated": device.cf.get(cfg.get("last_updated_cf")),
+            "mod_auth": device.cf.get(cfg.get("auth_cf")),
+            "mod_modules": device.cf.get(cfg.get("module_cf")) or [],
+            "mod_pinned": bool(tag) and device.tags.filter(slug=tag).exists(),
         })
 
 
