@@ -1,7 +1,7 @@
 {% load i18n %}
 <div class="card">
   <div class="card-header d-flex align-items-center gap-2">
-    <h2 class="card-title mb-0"><i class="mdi mdi-tune-variant" aria-hidden="true"></i> {% trans "SNMP Modulator" %}</h2>
+    <h2 class="card-title mb-0"><i class="mdi mdi-tune-variant" aria-hidden="true"></i> {% trans "SNMP Modules" %}</h2>
     {% if mod_pinned %}<span class="badge text-bg-warning" title="{% trans 'Batch runs skip this device' %}"><i class="mdi mdi-pin" aria-hidden="true"></i> {% trans "pinned" %}</span>{% endif %}
   </div>
   <table class="table table-hover attr-table mb-0">
@@ -17,6 +17,20 @@
       <th scope="row">{% trans "Modules" %}</th>
       <td>{% for m in mod_modules %}<span class="badge text-bg-secondary me-1">{{ m }}</span>{% empty %}<span class="text-muted">—</span>{% endfor %}</td>
     </tr>
+    <tr>
+      <th scope="row">{% trans "Interval / timeout" %}</th>
+      <td>{{ mod_interval|default:"—" }} / {{ mod_timeout|default:"—" }}</td>
+    </tr>
+    {% if mod_fast %}
+    <tr>
+      <th scope="row">{% trans "Fast modules" %}</th>
+      <td>{% for m in mod_fast_modules %}<span class="badge text-bg-secondary me-1">{{ m }}</span>{% empty %}<span class="text-muted">—</span>{% endfor %}</td>
+    </tr>
+    <tr>
+      <th scope="row">{% trans "Fast interval / timeout" %}</th>
+      <td>{{ mod_fast_interval|default:"—" }} / {{ mod_fast_timeout|default:"—" }}</td>
+    </tr>
+    {% endif %}
   </table>
   <div class="card-footer d-flex align-items-center gap-1">
     <a href="{% url 'plugins:netbox_snmp_modulator:rules' %}?device={{ mod_device.pk }}" class="small me-auto"><i class="mdi mdi-help-circle-outline" aria-hidden="true"></i> {% trans "Matching rules" %}</a>

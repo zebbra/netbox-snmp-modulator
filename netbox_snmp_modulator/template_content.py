@@ -21,6 +21,12 @@ class DeviceModulatorCard(PluginTemplateExtension):
             "mod_last_updated": device.cf.get(cfg.get("last_updated_cf")),
             "mod_auth": device.cf.get(cfg.get("auth_cf")),
             "mod_modules": device.cf.get(cfg.get("module_cf")) or [],
+            "mod_interval": device.cf.get(cfg.get("interval_cf")),
+            "mod_timeout": device.cf.get(cfg.get("timeout_cf")),
+            "mod_fast": bool(cfg.get("fast_module_cf")),
+            "mod_fast_modules": device.cf.get(cfg.get("fast_module_cf")) or [],
+            "mod_fast_interval": device.cf.get(cfg.get("fast_interval_cf")),
+            "mod_fast_timeout": device.cf.get(cfg.get("fast_timeout_cf")),
             "mod_pinned": bool(tag) and device.tags.filter(slug=tag).exists(),
         })
 

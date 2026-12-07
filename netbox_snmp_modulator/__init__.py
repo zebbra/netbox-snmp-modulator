@@ -5,7 +5,7 @@ class SnmpModulatorConfig(PluginConfig):
     name = "netbox_snmp_modulator"
     verbose_name = "SNMP Modulator"
     description = "Rules, per-device preview and bulk runs of the SNMP Exporter Modulator"
-    version = "0.1.2"
+    version = "0.1.3"
     author = "Stefan Grosser"
     author_email = "stefan.grosser@zebbra.ch"
     base_url = "snmp-modulator"
@@ -23,6 +23,12 @@ class SnmpModulatorConfig(PluginConfig):
         "module_cf": "snmp_exporter_module",
         "auth_cf": "snmp_auth_profile",
         "last_updated_cf": "snmp_modulator_last_updated",
+        "interval_cf": "snmp_polling_interval",
+        "timeout_cf": "snmp_polling_timeout",
+        # fast polling profile; set to "" if the modulator runs without it
+        "fast_module_cf": "snmp_exporter_module_fast",
+        "fast_interval_cf": "snmp_polling_interval_fast",
+        "fast_timeout_cf": "snmp_polling_timeout_fast",
         # device roles that get the SNMP Modulator card on the device page
         "device_panel_roles": ["router", "firewall", "border-firewall", "lwapp-ctr", "switch"],
         # roles left out of the bulk presets (no SNMP of their own)
