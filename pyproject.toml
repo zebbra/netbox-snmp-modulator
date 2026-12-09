@@ -5,6 +5,8 @@ description = "NetBox plugin for the SNMP Exporter Modulator: rules, per-device 
 authors = []
 readme = "README.md"
 license = "Apache-2.0"
+homepage = "https://github.com/zebbra/netbox-snmp-modulator"
+repository = "https://github.com/zebbra/netbox-snmp-modulator"
 packages = [{ include = "netbox_snmp_modulator" }]
 
 [tool.poetry.dependencies]
