@@ -13,7 +13,7 @@
   {% for key, values in filter_params.lists %}
     {% for v in values %}<span class="badge text-bg-secondary">{{ key }}={{ v }}</span>{% endfor %}
   {% endfor %}
-  <a href="{% url 'dcim:device_list' %}?{{ filter_qs }}" class="btn btn-sm btn-outline-secondary py-0">
-    <i class="mdi mdi-filter-variant" aria-hidden="true"></i> {% trans "Edit in device list" %}
+  <a href="{% if list_url %}{{ list_url }}{% else %}{% url 'dcim:device_list' %}?{{ filter_qs }}{% endif %}" class="btn btn-sm btn-outline-secondary py-0">
+    <i class="mdi mdi-filter-variant" aria-hidden="true"></i> {% if kind == "vm" %}{% trans "Edit in VM list" %}{% else %}{% trans "Edit in device list" %}{% endif %}
   </a>
 </div>

@@ -21,6 +21,7 @@ from django.views import View
 
 from dcim.filtersets import DeviceFilterSet
 from dcim.models import Device
+from virtualization.filtersets import VirtualMachineFilterSet
 from virtualization.models import VirtualMachine
 
 from . import client
@@ -50,6 +51,8 @@ def _device_ip(device):
 
 # What the modulator works on, by its kind name (the modulator's kind=).
 KIND_MODELS = {"device": Device, "vm": VirtualMachine}
+KIND_FILTERSETS = {"device": DeviceFilterSet, "vm": VirtualMachineFilterSet}
+KIND_LIST_URLS = {"device": "dcim:device_list", "vm": "virtualization:virtualmachine_list"}
 
 
 def kind_of(obj):
@@ -459,11 +462,27 @@ class ApplyView(PermissionRequiredMixin, View):
 # ── Bulk ─────────────────────────────────────────────────────────────────────
 
 def _bulk_filter(request):
-    """The device filter from the query string, as NetBox's device list sends it."""
+    """The device filter from the query string, as NetBox's device list sends it.
+    kind=vm (ours, not a NetBox filter) makes it a VM filter; it stays in the
+    params so every link and form of the bulk page carries it."""
     params = request.GET.copy()
     for key in list(params):
         if key in _NON_FILTER_PARAMS or not any(params.getlist(key)):
             del params[key]
+    if params.get("kind") == "device":
+        del params["kind"]
+    return params
+
+
+def _bulk_kind(params):
+    """device | vm from a bulk filter (anything else: device)."""
+    kind = params.get("kind")
+    return kind if kind in KIND_MODELS else "device"
+
+
+def _without_kind(params):
+    params = params.copy()
+    params.pop("kind", None)
     return params
 
 
@@ -473,16 +492,18 @@ def _existing_roles(slugs):
     return [s for s in slugs if s in found]
 
 
-def _device_filters_exist(*keys):
-    filters = DeviceFilterSet(None).filters
+def _device_filters_exist(*keys, kind="device"):
+    filters = KIND_FILTERSETS[kind](None).filters
     return all(k in filters for k in keys)
 
 
-def _presets(current_qs):
+def _presets(current_qs, kind="device"):
     """Preset filters as [{label, qs, active}], built per request so "older
     than 30 days" is always from today."""
     def qs(*pairs):
         q = QueryDict(mutable=True)
+        if kind != "device":
+            q["kind"] = kind
         for k, v in pairs:
             q.appendlist(k, v)
         return q.urlencode()
@@ -493,10 +514,11 @@ def _presets(current_qs):
     stale = (timezone.localdate() - timedelta(days=STALE_DAYS)).isoformat()
     last = f"cf_{cfg.get('last_updated_cf')}"
     module_empty = f"cf_{cfg.get('module_cf')}__empty"
-    has_last = _device_filters_exist(f"{last}__empty", f"{last}__lt")
+    has_last = _device_filters_exist(f"{last}__empty", f"{last}__lt", kind=kind)
     presets = [
-        (_("Switches"), qs(*base, ("role", "switch"))) if _existing_roles(["switch"]) else None,
-        (_("No SNMP module"), qs(*base, *skip, (module_empty, "true"))) if _device_filters_exist(module_empty) else None,
+        (_("Switches"), qs(*base, ("role", "switch"))) if kind == "device" and _existing_roles(["switch"]) else None,
+        (_("No SNMP module"), qs(*base, *skip, (module_empty, "true")))
+        if _device_filters_exist(module_empty, kind=kind) else None,
         (_("Not modulated for %(days)d days") % {"days": STALE_DAYS},
          qs(*base, *skip, (f"{last}__empty", "false"), (f"{last}__lt", stale))) if has_last else None,
         (_("Never modulated"), qs(*base, *skip, (f"{last}__empty", "true"))) if has_last else None,
@@ -505,19 +527,21 @@ def _presets(current_qs):
 
 
 def _bulk_devices(request, params):
-    """(queryset, error) for a NetBox device filter, limited to what the user
-    may view. limit=N (ours, not a NetBox filter) keeps the first N by name."""
-    params = params.copy()
+    """(queryset, error) for a NetBox device (or with kind=vm, VM) filter,
+    limited to what the user may view. limit=N (ours, not a NetBox filter)
+    keeps the first N by name."""
+    kind = _bulk_kind(params)
+    params = _without_kind(params)
     sel = params.pop("sel", None)
     limit = params.pop("limit", None)
     limit = limit[-1] if limit else None
     if limit is not None and not (limit.isdigit() and int(limit) > 0):
         return None, f"limit: a positive number, not {limit!r}"
-    fs = DeviceFilterSet(params, queryset=Device.objects.restrict(request.user, "view"))
+    fs = KIND_FILTERSETS[kind](params, queryset=KIND_MODELS[kind].objects.restrict(request.user, "view"))
     # a filterset ignores unknown keys, which would widen the filter to the whole fleet
     unknown = sorted(k for k in params if k not in fs.filters)
     if unknown:
-        return None, f"Unknown device filter: {', '.join(unknown)}"
+        return None, f"Unknown {'VM' if kind == 'vm' else 'device'} filter: {', '.join(unknown)}"
     if not fs.is_valid():
         return None, "; ".join(f"{k}: {', '.join(v)}" for k, v in fs.errors.items())
     qs = fs.qs
@@ -535,15 +559,16 @@ _SEL_KEY = "netbox_snmp_modulator:sel"
 
 
 class BulkSelectView(PermissionRequiredMixin, View):
-    """POST of many ticked device ids (too long for a URL): kept for a day
-    under a short key, then the bulk page with sel=<key>."""
+    """POST of many ticked device (or VM, kind=vm) ids (too long for a URL):
+    kept for a day under a short key, then the bulk page with sel=<key>."""
     permission_required = RUN_PERM
 
     def post(self, request):
         ids = sorted({int(i) for i in request.POST.getlist("id") if i.isdigit()})
         key = uuid.uuid4().hex[:12]
         cache.set(f"{_SEL_KEY}:{key}", ids, timeout=86400)
-        return redirect(f"{reverse('plugins:netbox_snmp_modulator:bulk')}?sel={key}")
+        kind = "&kind=vm" if request.POST.get("kind") == "vm" else ""
+        return redirect(f"{reverse('plugins:netbox_snmp_modulator:bulk')}?sel={key}{kind}")
 
 
 def _run_context():
@@ -555,10 +580,14 @@ def _run_context():
     if run.get("status") in (None, "none"):
         return {"run": None}
     devices = run.get("devices") or []
-    urls = {d.pk: d.get_absolute_url()
-            for d in Device.objects.filter(pk__in=[e.get("device_id") for e in devices if e.get("device_id")])}
+    urls = {}
+    for kind, model in KIND_MODELS.items():
+        ids = [e.get("device_id") for e in devices if e.get("device_id") and (e.get("kind") or "device") == kind]
+        urls.update({(kind, o.pk): o.get_absolute_url() for o in model.objects.filter(pk__in=ids)})
     for e in devices:
-        e["url"] = urls.get(e.get("device_id"))
+        e["kind"] = e.get("kind") or "device"
+        e["key"] = entry_key(e["kind"], e.get("device_id"))
+        e["url"] = urls.get((e["kind"], e.get("device_id")))
         e["selectable"] = bool(e.get("device_id")) and e.get("status") == "ok" and bool(e.get("changed"))
         e["preselect"] = e["selectable"]
         old, new = e.get("previous_modules") or [], e.get("final_modules") or []
@@ -575,6 +604,22 @@ def _run_context():
         "running": run.get("status") == "running",
         "selectable": any(e["selectable"] for e in devices),
     }}
+
+
+def entry_key(kind, obj_id):
+    """A run entry's device as one form value: the id, or vm:<id> for a VM."""
+    return f"vm:{obj_id}" if kind == "vm" else str(obj_id)
+
+
+def parse_entry_keys(values):
+    """{kind: [ids]} from entry_key() values; anything else is dropped."""
+    out = {}
+    for v in values:
+        kind, _, obj_id = v.rpartition(":")
+        kind = kind or "device"
+        if kind in KIND_MODELS and obj_id.isdigit():
+            out.setdefault(kind, []).append(int(obj_id))
+    return out
 
 
 _SENT_KEY = "netbox_snmp_modulator:bulk_sent"
@@ -597,13 +642,15 @@ def full_run_context():
         return ctx
     elif run and (parse_datetime(run.get("started") or "") or sent["at"]) > sent["at"]:
         return ctx
-    listed = {e.get("device_id") for e in (run or {}).get("devices") or []}
+    kind = sent.get("kind") or "device"
+    listed = {e.get("device_id") for e in (run or {}).get("devices") or [] if (e.get("kind") or "device") == kind}
     missing = [i for i in sent["ids"] if i not in listed]
     if not missing:
         return ctx
-    names = dict(Device.objects.filter(pk__in=missing).values_list("pk", "name"))
-    unknown = [{"device_id": i, "hostname": names.get(i, f"#{i}"), "status": "unknown", "selectable": False,
-                "url": f"/dcim/devices/{i}/", "reason": _UNKNOWN_REASON} for i in missing]
+    names = dict(KIND_MODELS[kind].objects.filter(pk__in=missing).values_list("pk", "name"))
+    path = "virtualization/virtual-machines" if kind == "vm" else "dcim/devices"
+    unknown = [{"device_id": i, "kind": kind, "hostname": names.get(i, f"#{i}"), "status": "unknown",
+                "selectable": False, "url": f"/{path}/{i}/", "reason": _UNKNOWN_REASON} for i in missing]
     if run:
         run["devices"] = list(run.get("devices") or []) + unknown
     else:
@@ -630,18 +677,24 @@ class BulkView(PermissionRequiredMixin, View):
 
     def get(self, request):
         params = _bulk_filter(request)
-        if not params:
+        if not _without_kind(params):
+            kind = _bulk_kind(params)
             params = QueryDict(mutable=True)
+            if kind != "device":
+                params["kind"] = kind
             params["has_primary_ip"] = "true"
             params["status"] = "active"
-            params["role"] = "switch"
+            if kind == "device":
+                params["role"] = "switch"
             return redirect(f"{request.path}?{params.urlencode()}")
         return render(request, "netbox_snmp_modulator/bulk.html", self._context(request, params))
 
     def _context(self, request, params):
         cfg = plugin_config()
-        context = {"filter_params": params, "filter_qs": params.urlencode(),
-                   "can_direct": request.user.is_superuser, "presets": _presets(params.urlencode()),
+        kind = _bulk_kind(params)
+        context = {"filter_params": _without_kind(params), "filter_qs": params.urlencode(), "kind": kind,
+                   "list_url": f"{reverse(KIND_LIST_URLS[kind])}?{_without_kind(params).urlencode()}",
+                   "can_direct": request.user.is_superuser, "presets": _presets(params.urlencode(), kind),
                    "page_url": request.path, "run_url": request.path + "run/"}
         context.update(full_run_context())
         devices, error = _bulk_devices(request, params)
@@ -652,7 +705,8 @@ class BulkView(PermissionRequiredMixin, View):
         with_ip = devices.filter(primary_ip4__isnull=False).select_related("primary_ip4", "role", "site").order_by("name")
         run = context.get("run") or {}
         # devices the last run handled (not the cancelled ones) wait for a later batch
-        handled = {e.get("device_id") for e in run.get("devices") or [] if e.get("status") != "cancelled"}
+        handled = {e.get("device_id") for e in run.get("devices") or []
+                   if e.get("status") != "cancelled" and e.get("kind") == kind}
         batch_size = run.get("max_devices") or 20
         tag = _pin_tag()
         unpinned = with_ip.exclude(tags__slug=tag) if tag else with_ip
@@ -665,7 +719,7 @@ class BulkView(PermissionRequiredMixin, View):
         batch_ids = {d.pk for d in batch}
         listed = list(with_ip) if total <= LIST_MAX else batch
         listed_ids = [d.pk for d in listed]
-        pinned = _pinned_ids(listed_ids)
+        pinned = _pinned_ids(listed_ids, kind)
         ineligible_ids = set(listed_ids) - set(_eligible(with_ip.filter(pk__in=listed_ids)).values_list("pk", flat=True))
         context.update({
             "matched": total, "list_capped": total > LIST_MAX, "list_max": LIST_MAX,
@@ -700,12 +754,19 @@ class BulkView(PermissionRequiredMixin, View):
             return back
         if action == "legacy":
             return self._legacy(request, filter_qs)
+        kind = _bulk_kind(QueryDict(filter_qs))
         if action == "preview":
             ids, dry_run = [i for i in request.POST.get("batch", "").split(",") if i.isdigit()], True
         elif action == "apply_batch" and request.user.is_superuser:
             ids, dry_run = [i for i in request.POST.get("batch", "").split(",") if i.isdigit()], False
         elif action == "apply_selected":
-            ids, dry_run = [i for i in request.POST.getlist("device") if i.isdigit()], False
+            # the run's entries say what they are; one run holds one kind
+            picked = parse_entry_keys(request.POST.getlist("device"))
+            if len(picked) > 1:
+                messages.error(request, _("Devices and VMs can't be applied together."))
+                return back
+            kind, ids = next(iter(picked.items()), (kind, []))
+            dry_run = False
         else:
             messages.error(request, _("Unknown action."))
             return back
@@ -713,18 +774,25 @@ class BulkView(PermissionRequiredMixin, View):
             messages.error(request, _("Tick the confirmation first."))
             return back
         # only devices this user may see and that are not pinned, whatever the form sent
-        ids = list(Device.objects.restrict(request.user, "view").filter(pk__in=ids).values_list("pk", flat=True))
-        ids = [i for i in ids if i not in _pinned_ids(ids)]
-        ids = list(_eligible(Device.objects.filter(pk__in=ids)).values_list("pk", flat=True))
+        model = KIND_MODELS[kind]
+        ids = list(model.objects.restrict(request.user, "view").filter(pk__in=ids).values_list("pk", flat=True))
+        ids = [i for i in ids if i not in _pinned_ids(ids, kind)]
+        ids = list(_eligible(model.objects.filter(pk__in=ids)).values_list("pk", flat=True))
         if not ids:
             messages.error(request, _("No devices selected."))
             return back
-        ok, data, error = client.probe_run_start(config, ids, dry_run=dry_run)
+        if kind != "device":
+            # an older modulator ignores kind= and would take the VM ids as device ids
+            vm_ok, vm_error = client.supports_vms(config)
+            if not vm_ok:
+                messages.error(request, vm_error)
+                return back
+        ok, data, error = client.probe_run_start(config, ids, dry_run=dry_run, kind=kind)
         if not ok:
             messages.error(request, error)
             return back
         data = data or {}
-        cache.set(_SENT_KEY, {"ids": ids, "at": timezone.now(), "dry_run": dry_run,
+        cache.set(_SENT_KEY, {"ids": ids, "kind": kind, "at": timezone.now(), "dry_run": dry_run,
                               "status": data.get("status"), "over_limit": data.get("over_limit") or 0},
                   timeout=7 * 86400)
         msg = (_("Dry run started for %(n)d devices.") if dry_run else _("Run started for %(n)d devices.")) % {"n": data.get("queued") or 0}
@@ -743,6 +811,8 @@ class BulkView(PermissionRequiredMixin, View):
         ids = [r["id"] for r in context.get("rows") or [] if not r["pinned"] and not r["ineligible"]]
         if not ids:
             messages.error(request, context.get("error") or _("No devices to probe."))
+        elif context["kind"] != "device":
+            messages.error(request, _("This SNMP Modulator can't probe VMs yet (needs 1.14.0+)."))
         else:
             ok, data, error = client.probe_devices(plugin_config(), ids)
             if not ok:

@@ -101,3 +101,48 @@ class MatchClientTest(unittest.TestCase):
         self.assertFalse(ok)
         self.assertEqual(data, {"unsupported": True})
         self.assertIn("1.14.0", error)
+
+
+class BulkKindTest(unittest.TestCase):
+    def test_entry_keys_round_trip(self):
+        from netbox_snmp_modulator.views import entry_key, parse_entry_keys
+        self.assertEqual(entry_key("vm", 3), "vm:3")
+        self.assertEqual(entry_key("device", 3), "3")
+        self.assertEqual(parse_entry_keys(["3", "vm:4", "vm:5", "x:6", "vm:y", ""]), {"device": [3], "vm": [4, 5]})
+
+    def test_bulk_kind(self):
+        from django.http import QueryDict
+
+        from netbox_snmp_modulator.views import _bulk_kind, _without_kind
+        q = QueryDict("kind=vm&status=active")
+        self.assertEqual(_bulk_kind(q), "vm")
+        self.assertEqual(_without_kind(q).urlencode(), "status=active")
+        self.assertEqual(_bulk_kind(QueryDict("status=active")), "device")
+        self.assertEqual(_bulk_kind(QueryDict("kind=cluster")), "device")
+
+
+class VmClientTest(unittest.TestCase):
+    def _health(self, version):
+        from unittest import mock
+
+        from netbox_snmp_modulator import client
+        with mock.patch.object(client, "health", return_value=(True, {"version": version}, None)):
+            return client.supports_vms({"url": "http://m"})
+
+    def test_supports_vms_by_version(self):
+        self.assertEqual(self._health("1.14.0"), (True, None))
+        self.assertTrue(self._health("2.0.1")[0])
+        ok, error = self._health("1.13.1")
+        self.assertFalse(ok)
+        self.assertIn("1.14.0", error)
+        self.assertFalse(self._health("dev")[0])
+
+    def test_probe_run_start_sends_kind_only_for_vms(self):
+        from unittest import mock
+
+        from netbox_snmp_modulator import client
+        with mock.patch.object(client, "_probe_run", return_value=(True, {}, None)) as run:
+            client.probe_run_start({}, [1, 2], dry_run=True, kind="vm")
+            client.probe_run_start({}, [1], dry_run=False)
+        self.assertEqual(run.call_args_list[0].args[2], [("id", "1"), ("id", "2"), ("dry_run", "true"), ("kind", "vm")])
+        self.assertEqual(run.call_args_list[1].args[2], [("id", "1"), ("dry_run", "false")])

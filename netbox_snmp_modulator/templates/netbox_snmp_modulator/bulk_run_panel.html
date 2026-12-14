@@ -50,7 +50,7 @@
           {% for e in run.devices %}
           <tr{% if e.status == "queued" or e.status == "cancelled" or e.status == "unknown" or not e.selectable and run.dry_run and not run.running %} class="text-muted"{% endif %}>
             {% if run.dry_run and not run.running and run.selectable %}
-            <td>{% if e.selectable %}<input type="checkbox" class="form-check-input mod-rb-pick" name="device" value="{{ e.device_id }}"{% if e.preselect %} checked{% endif %}>{% endif %}</td>
+            <td>{% if e.selectable %}<input type="checkbox" class="form-check-input mod-rb-pick" name="device" value="{{ e.key|default:e.device_id }}"{% if e.preselect %} checked{% endif %}>{% endif %}</td>
             {% endif %}
             <td>{% if e.url %}<a href="{{ e.url }}">{% endif %}{% if e.hostname %}{{ e.hostname }}{% elif e.device_name %}{{ e.device_name }}{% else %}{{ e.host }}{% endif %}{% if e.url %}</a>{% endif %}</td>
             <td>

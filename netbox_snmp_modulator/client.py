@@ -85,6 +85,24 @@ def health(config):
         return False, None, str(exc)
 
 
+VM_MIN_VERSION = (1, 14, 0)
+
+
+def supports_vms(config):
+    """(ok, error): whether this modulator takes kind=vm (1.14.0+), from /health.
+    An older one would ignore kind=vm and take VM ids as device ids."""
+    ok, data, error = health(config)
+    if not ok:
+        return False, error
+    try:
+        version = tuple(int(x) for x in str((data or {}).get("version", "")).split(".")[:3])
+    except ValueError:
+        version = ()
+    if version >= VM_MIN_VERSION:
+        return True, None
+    return False, "This SNMP Modulator can't probe VMs yet (needs %s+)." % ".".join(map(str, VM_MIN_VERSION))
+
+
 def stats(config):
     """
     Call snmp-modulator's /stats endpoint (unauthenticated, same tier as
@@ -177,12 +195,15 @@ def _probe_run(config, method, params=None):
         return False, None, str(exc)
 
 
-def probe_run_start(config, device_ids, dry_run=True):
-    """POST /probe/run for these NetBox device ids: one run, one device after
-    the other, capped at the modulator's max_devices (the rest is over_limit).
-    Applying ids from a recent dry run commits its cached result."""
+def probe_run_start(config, device_ids, dry_run=True, kind="device"):
+    """POST /probe/run for these NetBox device ids (VM ids with kind="vm";
+    check supports_vms first): one run, one device after the other, capped
+    at the modulator's max_devices (the rest is over_limit). Applying ids
+    from a recent dry run commits its cached result."""
     params = [("id", str(i)) for i in device_ids]
     params.append(("dry_run", "true" if dry_run else "false"))
+    if kind != "device":
+        params.append(("kind", kind))
     return _probe_run(config, "POST", params)
 
 
