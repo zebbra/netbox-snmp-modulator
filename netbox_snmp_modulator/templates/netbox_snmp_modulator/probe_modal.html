@@ -169,7 +169,7 @@
 </div>
 
 {% if dry_run and result.pending %}
-<form class="d-flex align-items-center gap-2" hx-post="{% url 'plugins:netbox_snmp_modulator:probe' pk=device.pk %}"
+<form class="d-flex align-items-center gap-2" hx-post="{{ probe_url }}"
       hx-target="#mod-probe-body" hx-swap="innerHTML" hx-disabled-elt="find button">
   {% csrf_token %}
   <input type="hidden" name="dry_run" value="false">
@@ -209,7 +209,7 @@
 <div class="alert alert-warning">
   {{ data.detail|default:"The probe queue is busy right now — no slot freed up in time for a preview." }}
 </div>
-<form class="d-flex align-items-center gap-2" hx-post="{% url 'plugins:netbox_snmp_modulator:probe' pk=device.pk %}"
+<form class="d-flex align-items-center gap-2" hx-post="{{ probe_url }}"
       hx-target="#mod-probe-body" hx-swap="innerHTML" hx-disabled-elt="find button">
   {% csrf_token %}
   <input type="hidden" name="dry_run" value="true">

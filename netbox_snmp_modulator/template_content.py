@@ -1,13 +1,13 @@
 from django.conf import settings
 from netbox.plugins import PluginTemplateExtension
 
-from .views import RUN_PERM, USE_PERM, _pin_tag, device_card_enabled, plugin_config
+from .views import RUN_PERM, USE_PERM, _pin_tag, device_card_enabled, object_urls, plugin_config
 
 
 class DeviceModulatorCard(PluginTemplateExtension):
-    """The SNMP Modulator card on the device page: what NetBox already knows
-    (custom fields, pin tag), plus Preview / Apply. No call to the modulator."""
-    models = ["dcim.device"]
+    """The SNMP Modulator card on the device and VM page: what NetBox already
+    knows (custom fields, pin tag), plus Preview / Apply. No call to the modulator."""
+    models = ["dcim.device", "virtualization.virtualmachine"]
 
     def right_page(self):
         user = self.context["request"].user
@@ -16,7 +16,7 @@ class DeviceModulatorCard(PluginTemplateExtension):
             return ""
         cfg, tag = plugin_config(), _pin_tag()
         return self.render("netbox_snmp_modulator/device_card.html", extra_context={
-            "mod_device": device, "mod_can_run": user.has_perm(RUN_PERM),
+            "mod_device": device, "mod_can_run": user.has_perm(RUN_PERM), "mod_urls": object_urls(device),
             "mod_has_ip": bool(device.primary_ip4_id),
             "mod_last_updated": device.cf.get(cfg.get("last_updated_cf")),
             "mod_auth": device.cf.get(cfg.get("auth_cf")),

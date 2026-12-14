@@ -224,13 +224,14 @@ def rules(config):
         return False, None, str(exc)
 
 
-def match(config, device_id):
-    """GET /rules/match?device_id=: which rules this device matches and what
-    they add up to, without a probe (modulator 1.12.2+).
+def match(config, device_id, kind="device"):
+    """GET /rules/match?device_id= (or vm_id= for kind="vm"): which rules this
+    device or VM matches and what they add up to, without a probe (modulator
+    1.12.2+, VMs 1.14.0+).
 
     Returns (ok, data, error). data is {"unsupported": True} when the route
-    itself is missing (older modulator), {"not_found": True} when the
-    modulator doesn't know the device."""
+    itself is missing (older modulator) or it can't look up VMs yet,
+    {"not_found": True} when the modulator doesn't know the device."""
     base_url = config.get("url", "").rstrip("/")
     if not base_url:
         return False, None, "SNMP Modulator URL is not configured."
@@ -240,7 +241,8 @@ def match(config, device_id):
         headers["Authorization"] = f"Bearer {token}"
     try:
         resp = requests.get(
-            f"{base_url}/rules/match", headers=headers, params={"device_id": device_id},
+            f"{base_url}/rules/match", headers=headers,
+            params={"vm_id" if kind == "vm" else "device_id": device_id},
             timeout=config.get("status_timeout", 15), verify=config.get("verify_ssl", True),
         )
         if resp.status_code == 404:
@@ -252,6 +254,9 @@ def match(config, device_id):
             if not isinstance(body, dict) or body.get("detail") == "Not Found":
                 return False, {"unsupported": True}, "This SNMP Modulator has no /rules/match yet (needs 1.12.2+)."
             return False, {"not_found": True}, body.get("detail") or "The SNMP Modulator doesn't know this device."
+        if resp.status_code == 422 and kind == "vm":
+            # an older modulator still requires device_id
+            return False, {"unsupported": True}, "This SNMP Modulator can't look up VMs yet (needs 1.14.0+)."
         resp.raise_for_status()
         return True, resp.json() if resp.content else {}, None
     except (requests.exceptions.RequestException, ValueError) as exc:

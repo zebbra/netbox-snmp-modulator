@@ -12,4 +12,6 @@ urlpatterns = [
     path("bulk/run/", views.BulkRunPanelView.as_view(), name="bulk_run"),
     path("device/<int:pk>/probe/", views.ProbeView.as_view(), name="probe"),
     path("device/<int:pk>/apply/", views.ApplyView.as_view(), name="apply"),
+    path("vm/<int:pk>/probe/", views.ProbeView.as_view(), {"kind": "vm"}, name="vm_probe"),
+    path("vm/<int:pk>/apply/", views.ApplyView.as_view(), {"kind": "vm"}, name="vm_apply"),
 ]
