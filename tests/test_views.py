@@ -52,3 +52,52 @@ class ComparedTest(unittest.TestCase):
         self.assertEqual(_compared([]), "—")
         self.assertEqual(_compared(None), "—")
         self.assertEqual(_compared("3650"), "3650")
+
+
+class VirtualMachineTest(unittest.TestCase):
+    def test_kind_of(self):
+        from dcim.models import Device
+        from virtualization.models import VirtualMachine
+
+        from netbox_snmp_modulator.views import kind_of
+        self.assertEqual(kind_of(VirtualMachine(pk=3)), "vm")
+        self.assertEqual(kind_of(Device(pk=3)), "device")
+
+    def test_object_urls(self):
+        from dcim.models import Device
+        from virtualization.models import VirtualMachine
+
+        from netbox_snmp_modulator.views import object_urls
+        vm, dev = object_urls(VirtualMachine(pk=3)), object_urls(Device(pk=3))
+        self.assertTrue(vm["probe"].endswith("/vm/3/probe/"))
+        self.assertTrue(vm["apply"].endswith("/vm/3/apply/"))
+        self.assertTrue(vm["rules"].endswith("?vm=3"))
+        self.assertTrue(dev["probe"].endswith("/device/3/probe/"))
+        self.assertTrue(dev["rules"].endswith("?device=3"))
+
+
+class MatchClientTest(unittest.TestCase):
+    def _call(self, status, body, kind):
+        from unittest import mock
+
+        from netbox_snmp_modulator import client
+        resp = mock.Mock(status_code=status, content=b"x", json=mock.Mock(return_value=body))
+        resp.raise_for_status = mock.Mock()
+        with mock.patch.object(client.requests, "get", return_value=resp) as get:
+            out = client.match({"url": "http://m"}, 3, kind)
+        return out, get.call_args.kwargs["params"]
+
+    def test_vm_sends_vm_id(self):
+        (ok, data, _), params = self._call(200, {"device": {"kind": "vm"}}, "vm")
+        self.assertTrue(ok)
+        self.assertEqual(params, {"vm_id": 3})
+
+    def test_device_sends_device_id(self):
+        _, params = self._call(200, {}, "device")
+        self.assertEqual(params, {"device_id": 3})
+
+    def test_old_modulator_without_vm_support(self):
+        (ok, data, error), _ = self._call(422, {"detail": [{"loc": ["query", "device_id"]}]}, "vm")
+        self.assertFalse(ok)
+        self.assertEqual(data, {"unsupported": True})
+        self.assertIn("1.14.0", error)

@@ -21,6 +21,7 @@ from django.views import View
 
 from dcim.filtersets import DeviceFilterSet
 from dcim.models import Device
+from virtualization.models import VirtualMachine
 
 from . import client
 
@@ -47,15 +48,23 @@ def _device_ip(device):
     return str(device.primary_ip4.address.ip)
 
 
+# What the modulator works on, by its kind name (the modulator's kind=).
+KIND_MODELS = {"device": Device, "vm": VirtualMachine}
+
+
+def kind_of(obj):
+    return "vm" if isinstance(obj, VirtualMachine) else "device"
+
+
 def _pin_tag():
     return plugin_config().get("pin_tag") or None
 
 
-def _pinned_ids(ids):
+def _pinned_ids(ids, kind="device"):
     tag = _pin_tag()
     if not tag or not ids:
         return set()
-    return set(Device.objects.filter(pk__in=ids, tags__slug=tag).values_list("pk", flat=True))
+    return set(KIND_MODELS[kind].objects.filter(pk__in=ids, tags__slug=tag).values_list("pk", flat=True))
 
 
 _RULE_MATCH_LABELS = {
@@ -165,21 +174,34 @@ def _compared(value):
 
 
 def resolve_host(request, host):
-    """(device, error) for a device name or IP the user may view: an IP
-    matches the primary IPv4/IPv6, a name exactly, then a unique prefix."""
+    """(device or VM, error) for a name or IP the user may view: an IP
+    matches the primary IPv4/IPv6, a name exactly, then a unique prefix.
+    Devices and VMs are searched together."""
     host = (host or "").strip()
-    qs = Device.objects.restrict(request.user, "view")
     if not host:
         return None, None
     try:
         ipaddress.ip_address(host)
-        hits = list(qs.filter(Q(primary_ip4__address__net_host=host) | Q(primary_ip6__address__net_host=host))[:2])
+        is_ip = True
     except ValueError:
-        hits = list(qs.filter(name__iexact=host)[:2]) or list(qs.filter(name__istartswith=host).order_by("name")[:6])
+        is_ip = False
+
+    def find(model, n):
+        qs = model.objects.restrict(request.user, "view")
+        if is_ip:
+            return list(qs.filter(Q(primary_ip4__address__net_host=host) | Q(primary_ip6__address__net_host=host))[:n])
+        exact = list(qs.filter(name__iexact=host)[:n])
+        return exact, list(qs.filter(name__istartswith=host).order_by("name")[:n])
+
+    if is_ip:
+        hits = find(Device, 2) + find(VirtualMachine, 2)
+    else:
+        (d_exact, d_prefix), (v_exact, v_prefix) = find(Device, 6), find(VirtualMachine, 6)
+        hits = (d_exact + v_exact) or sorted(d_prefix + v_prefix, key=lambda o: o.name)[:6]
     if len(hits) == 1:
         return hits[0], None
     if not hits:
-        return None, _("No device found for %(host)s.") % {"host": host}
+        return None, _("No device or VM found for %(host)s.") % {"host": host}
     return None, _("%(host)s matches several devices: %(names)s") % {
         "host": host, "names": ", ".join(d.name for d in hits[:5]) + ("…" if len(hits) > 5 else "")}
 
@@ -187,8 +209,8 @@ def resolve_host(request, host):
 class RulesView(PermissionRequiredMixin, View):
     """The modulator's rules (GET /rules) as a readable table, for users
     without access to the modulator itself. With a host (?host= name or IP,
-    or ?device=<id>), /rules/match marks the rules that device matches and
-    shows what they add up to."""
+    or ?device=<id> / ?vm=<id>), /rules/match marks the rules that device or
+    VM matches and shows what they add up to."""
     permission_required = USE_PERM
 
     def get(self, request):
@@ -197,15 +219,18 @@ class RulesView(PermissionRequiredMixin, View):
         context = {"rows": rows, "info": info, "error": None if ok else error,
                    "host": request.GET.get("host", "").strip()}
         device, host_error = None, None
-        dev_id = request.GET.get("device", "")
+        dev_id, vm_id = request.GET.get("device", ""), request.GET.get("vm", "")
         if dev_id.isdigit():
             device = Device.objects.restrict(request.user, "view").filter(pk=int(dev_id)).first()
             host_error = None if device else _("No device with id %(id)s.") % {"id": dev_id}
+        elif vm_id.isdigit():
+            device = VirtualMachine.objects.restrict(request.user, "view").filter(pk=int(vm_id)).first()
+            host_error = None if device else _("No VM with id %(id)s.") % {"id": vm_id}
         elif context["host"]:
             device, host_error = resolve_host(request, context["host"])
         if device:
             context["host"] = context["host"] or device.name
-            m_ok, m_data, m_error = client.match(plugin_config(), device.pk)
+            m_ok, m_data, m_error = client.match(plugin_config(), device.pk, kind_of(device))
             if m_ok:
                 r = match_context(m_data)
                 context.update({"r": r, "r_ok": True})
@@ -376,16 +401,27 @@ def _annotate_probe_result(result):
     ])
 
 
+def object_urls(obj):
+    """Preview, Apply and Matching rules URLs of a device or VM."""
+    kind = kind_of(obj)
+    prefix = "vm_" if kind == "vm" else ""
+    return {
+        "probe": reverse(f"plugins:netbox_snmp_modulator:{prefix}probe", kwargs={"pk": obj.pk}),
+        "apply": reverse(f"plugins:netbox_snmp_modulator:{prefix}apply", kwargs={"pk": obj.pk}),
+        "rules": f"{reverse('plugins:netbox_snmp_modulator:rules')}?{'vm' if kind == 'vm' else 'device'}={obj.pk}",
+    }
+
+
 class ProbeView(PermissionRequiredMixin, View):
-    """htmx: the Preview modal (dry run of one device, waits for the result)."""
+    """htmx: the Preview modal (dry run of one device or VM, waits for the result)."""
     permission_required = RUN_PERM
 
-    def post(self, request, pk):
-        device = get_object_or_404(Device.objects.restrict(request.user, "view"), pk=pk)
+    def post(self, request, pk, kind="device"):
+        device = get_object_or_404(KIND_MODELS[kind].objects.restrict(request.user, "view"), pk=pk)
         ip = _device_ip(device)
         dry_run = request.POST.get("dry_run", "true") != "false"
         wait = request.POST.get("wait", "true") != "false"
-        context = {"device": device, "dry_run": dry_run, "wait": wait}
+        context = {"device": device, "dry_run": dry_run, "wait": wait, "probe_url": object_urls(device)["probe"]}
         if not ip:
             context["error"] = _("This device has no primary IPv4 address.")
         else:
@@ -400,8 +436,8 @@ class ApplyView(PermissionRequiredMixin, View):
     """Apply now: queue a real probe (dry_run=false, wait=false) and go back."""
     permission_required = RUN_PERM
 
-    def post(self, request, pk):
-        device = get_object_or_404(Device.objects.restrict(request.user, "view"), pk=pk)
+    def post(self, request, pk, kind="device"):
+        device = get_object_or_404(KIND_MODELS[kind].objects.restrict(request.user, "view"), pk=pk)
         ip = _device_ip(device)
         if not ip:
             messages.error(request, _("This device has no primary IPv4 address."))
