@@ -5,7 +5,7 @@ class SnmpModulatorConfig(PluginConfig):
     name = "netbox_snmp_modulator"
     verbose_name = "SNMP Modulator"
     description = "Rules, per-device preview and bulk runs of the SNMP Exporter Modulator"
-    version = "0.1.3"
+    version = "0.2.0"
     author = "Stefan Grosser"
     author_email = "stefan.grosser@zebbra.ch"
     base_url = "snmp-modulator"
