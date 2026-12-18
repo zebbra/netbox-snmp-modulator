@@ -16,7 +16,7 @@
 
 <form method="get" class="d-flex flex-wrap align-items-center gap-2 mb-3">
   <input type="search" name="host" value="{{ host }}" class="form-control" style="max-width: 24rem"
-         placeholder="{% trans 'Device name or IP' %}" aria-label="{% trans 'Device name or IP' %}">
+         placeholder="{% trans 'Device or VM name or IP' %}" aria-label="{% trans 'Device or VM name or IP' %}">
   <button type="submit" class="btn btn-primary"><i class="mdi mdi-magnify" aria-hidden="true"></i> {% trans "Show matching rules" %}</button>
   {% if device or host %}<a href="{{ request.path }}" class="btn btn-outline-secondary">{% trans "Clear" %}</a>{% endif %}
 </form>

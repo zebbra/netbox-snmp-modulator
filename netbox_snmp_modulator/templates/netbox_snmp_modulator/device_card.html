@@ -33,17 +33,17 @@
     {% endif %}
   </table>
   <div class="card-footer d-flex align-items-center gap-1">
-    <a href="{% url 'plugins:netbox_snmp_modulator:rules' %}?device={{ mod_device.pk }}" class="small me-auto"><i class="mdi mdi-help-circle-outline" aria-hidden="true"></i> {% trans "Matching rules" %}</a>
+    <a href="{{ mod_urls.rules }}" class="small me-auto"><i class="mdi mdi-help-circle-outline" aria-hidden="true"></i> {% trans "Matching rules" %}</a>
     {% if mod_can_run and mod_has_ip %}
     <button type="button" class="btn btn-sm btn-outline-primary" data-bs-toggle="modal" data-bs-target="#mod-probe-modal"
-            hx-post="{% url 'plugins:netbox_snmp_modulator:probe' pk=mod_device.pk %}"
+            hx-post="{{ mod_urls.probe }}"
             hx-headers='{"X-CSRFToken": "{{ csrf_token }}"}' hx-vals='{"dry_run": "true"}'
             hx-target="#mod-probe-body" hx-swap="innerHTML"
             hx-on::before-request="document.getElementById('mod-probe-body').innerHTML = document.getElementById('mod-probe-loading').innerHTML"
             title="{% trans 'Probe now as a dry run: nothing is written' %}">
       <i class="mdi mdi-radar" aria-hidden="true"></i> {% trans "Preview" %}
     </button>
-    <form method="post" action="{% url 'plugins:netbox_snmp_modulator:apply' pk=mod_device.pk %}" class="d-inline">
+    <form method="post" action="{{ mod_urls.apply }}" class="d-inline">
       {% csrf_token %}
       <button type="submit" class="btn btn-sm btn-primary" title="{% trans 'Probe and write the result to NetBox, in the background' %}">
         <i class="mdi mdi-content-save-check" aria-hidden="true"></i> {% trans "Apply now" %}

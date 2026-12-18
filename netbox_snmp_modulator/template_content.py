@@ -1,13 +1,14 @@
 from django.conf import settings
 from netbox.plugins import PluginTemplateExtension
+from virtualization.models import VirtualMachine
 
-from .views import RUN_PERM, USE_PERM, _pin_tag, device_card_enabled, plugin_config
+from .views import RUN_PERM, USE_PERM, _pin_tag, device_card_enabled, object_urls, plugin_config
 
 
 class DeviceModulatorCard(PluginTemplateExtension):
-    """The SNMP Modulator card on the device page: what NetBox already knows
-    (custom fields, pin tag), plus Preview / Apply. No call to the modulator."""
-    models = ["dcim.device"]
+    """The SNMP Modulator card on the device and VM page: what NetBox already
+    knows (custom fields, pin tag), plus Preview / Apply. No call to the modulator."""
+    models = ["dcim.device", "virtualization.virtualmachine"]
 
     def right_page(self):
         user = self.context["request"].user
@@ -16,7 +17,7 @@ class DeviceModulatorCard(PluginTemplateExtension):
             return ""
         cfg, tag = plugin_config(), _pin_tag()
         return self.render("netbox_snmp_modulator/device_card.html", extra_context={
-            "mod_device": device, "mod_can_run": user.has_perm(RUN_PERM),
+            "mod_device": device, "mod_can_run": user.has_perm(RUN_PERM), "mod_urls": object_urls(device),
             "mod_has_ip": bool(device.primary_ip4_id),
             "mod_last_updated": device.cf.get(cfg.get("last_updated_cf")),
             "mod_auth": device.cf.get(cfg.get("auth_cf")),
@@ -32,16 +33,22 @@ class DeviceModulatorCard(PluginTemplateExtension):
 
 
 class DeviceListModulatorButton(PluginTemplateExtension):
-    """SNMP Modulator button on the device list: the bulk page for the ticked
-    devices, or for the list's current filter when none are ticked."""
-    models = ["dcim.device"]
+    """SNMP Modulator button on the device and VM list: the bulk page for the
+    ticked ones, or for the list's current filter when none are ticked."""
+    models = ["dcim.device", "virtualization.virtualmachine"]
 
     def list_buttons(self):
         request = self.context["request"]
         if not request.user.has_perm(RUN_PERM):
             return ""
+        params = request.GET.copy()
+        # list views pass the model (an empty instance in NetBox 4.6) as "object"
+        obj = self.context.get("object")
+        is_vm = obj is VirtualMachine or isinstance(obj, VirtualMachine)
+        if is_vm:
+            params["kind"] = "vm"
         return self.render("netbox_snmp_modulator/device_list_buttons.html", extra_context={
-            "mod_filter_qs": request.GET.urlencode(),
+            "mod_filter_qs": params.urlencode(), "mod_kind": "vm" if is_vm else "device",
         })
 
 

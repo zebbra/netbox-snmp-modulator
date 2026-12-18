@@ -85,6 +85,24 @@ def health(config):
         return False, None, str(exc)
 
 
+VM_MIN_VERSION = (1, 14, 0)
+
+
+def supports_vms(config):
+    """(ok, error): whether this modulator takes kind=vm (1.14.0+), from /health.
+    An older one would ignore kind=vm and take VM ids as device ids."""
+    ok, data, error = health(config)
+    if not ok:
+        return False, error
+    try:
+        version = tuple(int(x) for x in str((data or {}).get("version", "")).split(".")[:3])
+    except ValueError:
+        version = ()
+    if version >= VM_MIN_VERSION:
+        return True, None
+    return False, "This SNMP Modulator can't probe VMs yet (needs %s+)." % ".".join(map(str, VM_MIN_VERSION))
+
+
 def stats(config):
     """
     Call snmp-modulator's /stats endpoint (unauthenticated, same tier as
@@ -177,12 +195,15 @@ def _probe_run(config, method, params=None):
         return False, None, str(exc)
 
 
-def probe_run_start(config, device_ids, dry_run=True):
-    """POST /probe/run for these NetBox device ids: one run, one device after
-    the other, capped at the modulator's max_devices (the rest is over_limit).
-    Applying ids from a recent dry run commits its cached result."""
+def probe_run_start(config, device_ids, dry_run=True, kind="device"):
+    """POST /probe/run for these NetBox device ids (VM ids with kind="vm";
+    check supports_vms first): one run, one device after the other, capped
+    at the modulator's max_devices (the rest is over_limit). Applying ids
+    from a recent dry run commits its cached result."""
     params = [("id", str(i)) for i in device_ids]
     params.append(("dry_run", "true" if dry_run else "false"))
+    if kind != "device":
+        params.append(("kind", kind))
     return _probe_run(config, "POST", params)
 
 
@@ -224,13 +245,14 @@ def rules(config):
         return False, None, str(exc)
 
 
-def match(config, device_id):
-    """GET /rules/match?device_id=: which rules this device matches and what
-    they add up to, without a probe (modulator 1.12.2+).
+def match(config, device_id, kind="device"):
+    """GET /rules/match?device_id= (or vm_id= for kind="vm"): which rules this
+    device or VM matches and what they add up to, without a probe (modulator
+    1.12.2+, VMs 1.14.0+).
 
     Returns (ok, data, error). data is {"unsupported": True} when the route
-    itself is missing (older modulator), {"not_found": True} when the
-    modulator doesn't know the device."""
+    itself is missing (older modulator) or it can't look up VMs yet,
+    {"not_found": True} when the modulator doesn't know the device."""
     base_url = config.get("url", "").rstrip("/")
     if not base_url:
         return False, None, "SNMP Modulator URL is not configured."
@@ -240,7 +262,8 @@ def match(config, device_id):
         headers["Authorization"] = f"Bearer {token}"
     try:
         resp = requests.get(
-            f"{base_url}/rules/match", headers=headers, params={"device_id": device_id},
+            f"{base_url}/rules/match", headers=headers,
+            params={"vm_id" if kind == "vm" else "device_id": device_id},
             timeout=config.get("status_timeout", 15), verify=config.get("verify_ssl", True),
         )
         if resp.status_code == 404:
@@ -252,6 +275,9 @@ def match(config, device_id):
             if not isinstance(body, dict) or body.get("detail") == "Not Found":
                 return False, {"unsupported": True}, "This SNMP Modulator has no /rules/match yet (needs 1.12.2+)."
             return False, {"not_found": True}, body.get("detail") or "The SNMP Modulator doesn't know this device."
+        if resp.status_code == 422 and kind == "vm":
+            # an older modulator still requires device_id
+            return False, {"unsupported": True}, "This SNMP Modulator can't look up VMs yet (needs 1.14.0+)."
         resp.raise_for_status()
         return True, resp.json() if resp.content else {}, None
     except (requests.exceptions.RequestException, ValueError) as exc:
